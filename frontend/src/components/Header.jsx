@@ -109,39 +109,22 @@ export default function Header({
         </button>
       )}
 
-      {/* Brand & Live Operational Clock */}
+      {/* Live Operational Clock */}
       <div
         onClick={onNavigateHome}
-        style={{ display: 'flex', alignItems: 'center', gap: '14px', minWidth: 0, cursor: onNavigateHome ? 'pointer' : 'default' }}
+        style={{ display: 'flex', alignItems: 'center', minWidth: 0, cursor: onNavigateHome ? 'pointer' : 'default' }}
         title="CampusGate Home"
       >
-        <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <span style={{ fontSize: '15px', fontWeight: 800, color: 'var(--text-main)', letterSpacing: '-0.3px' }}>
-              CampusGate AI
-            </span>
-            <span style={{
-              fontSize: '10px',
-              fontWeight: 800,
-              padding: '2px 6px',
-              borderRadius: '4px',
-              backgroundColor: 'var(--accent-primary)',
-              color: 'var(--accent-primary-text)',
-              letterSpacing: '0.4px'
-            }}>
-              v2.4
-            </span>
-          </div>
-          <p style={{
-            fontSize: '11px',
-            color: 'var(--text-muted)',
-            margin: '2px 0 0',
-            fontFamily: 'var(--font-mono)',
-            fontWeight: 500
-          }}>
-            {currentTime}
-          </p>
-        </div>
+        <p style={{
+          fontSize: '12px',
+          color: 'var(--text-muted)',
+          margin: 0,
+          fontFamily: 'var(--font-mono)',
+          fontWeight: 500,
+          whiteSpace: 'nowrap'
+        }}>
+          {currentTime}
+        </p>
       </div>
 
       {/* Global Search Bar */}
@@ -177,31 +160,6 @@ export default function Header({
 
       {/* Right Actions: Authenticated Profile & Role Extras Indicator */}
       <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-        {/* Real-time Ingress Simulation Trigger - Developers / Superadmins only */}
-        {isSuper && (
-          <button
-            onClick={onTriggerSimulation}
-            title="Simulate Vehicle Arrival (Auto OCR Latch)"
-            style={{
-              padding: '7px 11px',
-              borderRadius: '9px',
-              backgroundColor: 'transparent',
-              border: '1px solid var(--border-subtle)',
-              color: 'var(--text-secondary)',
-              fontSize: '11px',
-              fontWeight: 600,
-              display: 'flex',
-              alignItems: 'center',
-              gap: '6px',
-              cursor: 'pointer',
-              whiteSpace: 'nowrap'
-            }}
-          >
-            <Sparkles size={14} color="#d97706" />
-            <span>Simulate Arrival</span>
-          </button>
-        )}
-
         {/* WebSocket Stream Heartbeat Status */}
         <div style={{
           padding: '6px 10px',
