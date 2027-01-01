@@ -1,52 +1,62 @@
-# Campus Gate — Multi-Camera Vehicle Identification & Entry Auditing
+# CampusGate — Multi-Camera Vehicle Identification & Entry Auditing
 
-Campus Gate is a campus vehicle-entry auditing system built on existing CCTV
-infrastructure. A central server runs vehicle/plate detection (YOLO + OCR),
-tracks vehicles per camera, reconciles observations across cameras, checks
-plates against an authorized-vehicle registry, and serves a control-room
-dashboard plus a guard interface. Uncertain cases are preserved for human
-review rather than guessed.
+CampusGate is a real-time campus vehicle-entry auditing platform built on existing CCTV/RTSP infrastructure for **Madhav Institute of Technology & Science (MITS), Gwalior**. An isolated vision worker detects vehicles and license plates (YOLOv11 + character recognition + EasyOCR), reconciles observations across cameras via Redis and PostgreSQL, verifies plates against an authorized-vehicle registry, and serves an installable React PWA dashboard plus a dedicated Guard Desk.
 
-Core principle: *identify what the system can verify, preserve what it
-cannot, and send uncertain cases for human review.* See
-[Docs/project_blueprint.md](Docs/project_blueprint.md) for the full design.
+- **Live App:** https://campusgate-mits.vercel.app
+- **Design Blueprint:** [Docs/project_blueprint.md](Docs/project_blueprint.md)
+- **System Audit:** [Docs/system_improvements.md](Docs/system_improvements.md)
+
+Core principle: *identify what the system can verify, preserve what it cannot, and route uncertain cases for human review.*
+
+---
 
 ## Architecture
 
 ```text
-CCTV cameras (RTSP) ──► Ingestion ──► YOLO detection + OCR ──► Reconciliation ──► Dashboard / Guards
-                                         (FastAPI server)        (topology +          (React app +
-                                          + Postgres)             travel windows)      static fallback)
+RTSP Cameras / MediaMTX ──► vision-worker (CameraManager + shared VisionEngine)
+                                  │  (YOLOv11 + char_detector + EasyOCR / ONNX)
+                                  ├──► Redis (live detections cache + Pub/Sub)
+                                  └──► PostgreSQL 16 (observations, readings, entry events)
+                                                │
+                                                ▼
+                               FastAPI Backend (backend/main.py) ──► React 19 PWA (Vercel)
+                                                ▲
+                                                └── WS /ws/live-feed + MJPEG proxy
 ```
 
 | Component | Stack | Location |
 |---|---|---|
-| API + vision server | FastAPI, SQLAlchemy, OpenCV, Ultralytics YOLO, EasyOCR | `backend/` |
-| Dashboard frontend | React 19, Vite, Recharts | `frontend/` |
-| Database | PostgreSQL 16 (Docker); SQLite fallback | `docker-compose.yml` |
-| Model training | Ultralytics YOLO fine-tuning | `ml_training/` |
-| Live webcam tester | OpenCV + ANPR pipeline | `test_webcam.py` |
+| API server | FastAPI, SQLAlchemy, PyJWT, Redis | `backend/` |
+| Multi-camera vision worker | OOP `CameraManager`, shared `VisionEngine` (YOLOv11, `char_detector`, EasyOCR, optional ONNX Runtime) | `backend/ingestion/`, `backend/vision/` |
+| Frontend PWA | React 19, Vite, Recharts, Service Worker, Web Manifest | `frontend/` |
+| Database & Cache | PostgreSQL 16 (SQLite dev fallback), Redis 7 | `docker-compose.prod.yml` |
+| RTSP Relay (optional) | MediaMTX + FFmpeg | `mediamtx` service |
+| ML Training & ONNX Export | Ultralytics YOLO | `ml_training/`, `scripts/export_onnx.py` |
 
-## Quickstart
+### Key Platform Features
+- **OOP Multi-Camera Engine (`CameraManager`)** — Lightweight `CameraNode` instances share a single `VisionEngine` singleton in RAM, scheduled via fair round-robin with exponential reconnect backoff (`2s → 60s`).
+- **Live Redis Delivery & Noise Filtering** — Vision worker publishes filtered, near-duplicate-collapsed plate reads to Redis (`cache:camera_detections:{id}`) and emits `ENTRY_EVENT` over Redis Pub/Sub (`campusgate:events`) with 60-second deduplication into `vehicle_entry_events`.
+- **ONNX CPU Acceleration (Free)** — Automatically uses exported `.onnx` weights via `onnxruntime` when available, falling back cleanly to `.pt`.
+- **Security & Alerts + Admin Cleanup** — Filter by status tab, camera, search query, or date range; admins can preview (`dry_run=true`) and clear accumulated logs by date (`DELETE /api/entries/by-date`).
+- **Guard Desk & Live Cameras** — Per-gate filtered recent detections synced with live MJPEG streams, manual plate verification, barrier controls, and 1-day visitor passes.
+- **Installable PWA & SEO** — Offline app shell (`sw.js`), `manifest.webmanifest`, in-app install prompt (`InstallPrompt.jsx`), Open Graph / Twitter metadata, JSON-LD `WebApplication` schema, `robots.txt`, and `sitemap.xml`.
+
+---
+
+## Quickstart (Local Development)
 
 ### 1. Prerequisites
-
-- Python 3.11+ with `pip`
+- Python 3.11+ with `pip` (or Conda)
 - Node.js 18+ with `npm`
-- Docker (for PostgreSQL), or use the SQLite fallback
+- Docker (for PostgreSQL & Redis), or run with automatic SQLite/in-memory fallbacks
 
-### 2. Database
-
+### 2. Database & Redis
 ```powershell
 Copy-Item .env.example .env
 docker compose up -d
 ```
 
-This starts PostgreSQL on `localhost:5433`. Without Docker, the server falls
-back to SQLite (`campusgate.db`) via `FALLBACK_SQLITE_URL`.
-
 ### 3. Backend
-
 ```powershell
 python -m venv .venv
 .venv\Scripts\Activate.ps1
@@ -54,158 +64,125 @@ pip install -r requirements.txt
 python -m backend.seed_data   # cameras, topology, authorized vehicles
 uvicorn backend.main:app --host 0.0.0.0 --port 8000 --reload
 ```
+- Swagger API Docs: http://localhost:8000/docs
+- Health Check: http://localhost:8000/health
 
-- API docs: http://localhost:8000/docs
-- Health: http://localhost:8000/health
-- Bundled static dashboard: http://localhost:8000/ (also `/dashboard`)
-
-### 4. Frontend (React dashboard)
-
+### 4. Frontend (React PWA)
 ```powershell
 cd frontend
 npm install
 npm run dev
 ```
-
-Serves on http://localhost:3000. Note: `vite.config.js` proxies `/api`,
-`/ws`, and `/static` to `localhost:8080`, so run the backend with
-`API_PORT=8080` (in `.env`) or adjust the proxy targets.
-
+Production build:
 ```powershell
-npm run build    # production build into frontend/dist
-npm run preview  # preview the production build
+npm --prefix frontend run build
 ```
 
-### 5. End-to-end demo (no cameras needed)
-
+### 5. End-to-End Demo & Webcam Tester
 ```powershell
-.venv\Scripts\python.exe backend/run_demo.py
+python backend/run_demo.py
+python test_webcam.py --cam 0 --conf 0.35 --ocr
 ```
 
-Simulates two scenarios against the real database and reconciliation engine:
-direct authorized entry via gate OCR, and an unreadable gate plate resolved
-through a cross-camera handoff at a downstream camera.
+---
 
-### 6. Live webcam ANPR test
+## Production Deployment (Azure VM + Vercel)
 
-```powershell
-.venv\Scripts\python.exe test_webcam.py --cam 0 --conf 0.35 --ocr
+- **Frontend:** Auto-deploys from `main` to Vercel (`https://campusgate-mits.vercel.app`).
+- **Backend & Vision Worker:** Run via `docker-compose.prod.yml` (`postgres`, `redis`, `backend`, `vision-worker`, `frontend`, plus local `mediamtx` RTSP relay).
+
+Update & rebuild on the VM (preserving your local `mediamtx` service entry in `docker-compose.prod.yml`):
+```bash
+git stash && git pull origin main && git stash pop
+docker compose -f docker-compose.prod.yml up -d --build backend vision-worker frontend
 ```
 
-Uses your laptop webcam to exercise the snapshot-first detection/OCR
-pipeline. Keys: `q` quit, `s` save snapshot, `c` simulate crossing,
-`m` mirror, `l` toggle entry line. Inference snapshots land in
-`webcam_snapshots/`.
+### Optional: Export Weights to ONNX (Faster Free CPU Inference)
+```bash
+docker exec campusgate-vision-worker sh -c "pip install -q onnx && python scripts/export_onnx.py"
+docker compose -f docker-compose.prod.yml restart vision-worker
+```
 
-## API reference
+### Streaming a Test Video into MediaMTX (Clean Keyframes)
+```bash
+ffmpeg -re -stream_loop -1 -i test_videos/<video>.mp4 \
+  -an -c:v libx264 -preset ultrafast -tune zerolatency -g 25 -keyint_min 25 \
+  -rtsp_transport tcp -f rtsp rtsp://127.0.0.1:8554/campusgate
+```
 
-| Method & path | Description |
+---
+
+## API Reference
+
+| Method & Path | Description |
 |---|---|
 | `GET /api/cameras`, `POST /api/cameras` | List / register cameras |
+| `GET /api/cameras/{id}/detections` | Live detections (in-memory → Redis → Postgres fallback) |
+| `GET /api/cameras/{id}/stream` | Proxied live MJPEG stream (`?token=` supported) |
+| `GET /api/cameras/stream-token` | Issue short-lived signed JWT for `<img>` streams |
+| `GET /api/cameras/telemetry` | Camera node health, observation counts & pipeline metadata |
 | `GET /api/cameras/topology`, `POST /api/cameras/topology` | Route graph + travel-time windows |
 | `GET /api/authorized`, `POST /api/authorized` | Authorized-vehicle registry |
 | `GET /api/authorized/check/{plate}` | Authorization lookup for one plate |
-| `GET /api/entries` | Entry events (filters: status, camera, plate, date range) |
-| `GET /api/entries/summary` | Audit counts (authorized / unauthorized / review / associated) |
+| `GET /api/entries` | Entry events (filters: status, camera, auth state) |
+| `GET /api/entries/summary` | Redis-cached audit summary counts |
+| `GET /api/entries/analytics` | Live flow, occupancy, corridor & gate load analytics |
+| `DELETE /api/entries/by-date` | Admin-only preview (`dry_run=true`) or cleanup by date range |
 | `GET /api/entries/reviews` | Pending operator-review cases |
 | `POST /api/entries/reviews/{id}/resolve` | Resolve a review case |
+| `GET /api/entries/handoffs` | Recent cross-camera handoff events |
 | `POST /api/entries/handoffs/expire` | Expire stale handoffs to review |
-| `POST /api/vision/ingest_observation` | Ingest one camera observation (detection + OCR result) |
-| `WS /ws/live-feed` | Live feed push channel |
-| `GET /health`, `GET /api`, `GET /` | Health, API info, static dashboard |
+| `POST /api/vision/scan-frame`, `POST /api/vision/scan-video` | Direct frame / video ANPR scan endpoints |
+| `WS /ws/live-feed` | Live WebSocket event stream (backed by Redis Pub/Sub) |
+| `GET /health` | Health check |
 
-Full request/response schemas are in `backend/schemas/` and the Swagger UI
-at `/docs`.
+Full request/response schemas are available at `/docs`.
 
-## How the pipeline works
+---
 
-1. **Capture** — `backend/ingestion/stream_worker.py` samples RTSP streams;
-   every frame is frozen into an immutable snapshot
-   (`backend/vision/frame_snapshot.py`) before any processing.
-2. **Detect & read** — YOLO detects vehicles/plates
-   (`backend/vision/weights/best.pt`); plates are read via EasyOCR with a
-   YOLO character-reader fallback, gated by a crop-quality scorer.
-3. **Track & cross** — per-camera tracker + virtual entry-line crossing
-   detection produce `VehicleObservation` + `PlateReading` rows.
-4. **Reconcile** — `backend/reconciliation/engine.py` checks readable plates
-   against the registry directly. Unreadable gate entries open a `HandoffEvent`
-   over downstream cameras bounded by configured travel-time windows; a later
-   clear reading within the window associates the identity
-   (`ASSOCIATED`), otherwise the case becomes `REVIEW_REQUIRED`.
+## Key Configuration
 
-Key identity states: `IDENTIFIED`, `ASSOCIATED`, `HANDOFF_PENDING`,
-`REVIEW_REQUIRED`. Authorization states: `AUTHORIZED`, `NOT_MATCHED`,
-`REVIEW_REQUIRED`.
+See `.env.example` for all options:
 
-## ML training
-
-`ml_training/` fine-tunes a unified YOLO detector (classes: `vehicle`,
-`license_plate`; default base `yolo11s.pt`).
-
-```powershell
-cd ml_training
-python prepare_dataset.py      # build YOLO dataset layout
-python augmentations.py        # augmentation checks
-python train.py --epochs 30 --batch 16 --imgsz 640
-python evaluate.py             # metrics on held-out split
-python export_model.py         # export + copy best.pt to backend/vision/weights/
-python test_inference.py       # smoke-test the exported weights
-```
-
-Configs live in `ml_training/configs/` (`data.yaml`, `motion_data.yaml`).
-Datasets, caches, and run artifacts are git-ignored; only the deployed
-`backend/vision/weights/best.pt` is tracked.
-
-## Tests
-
-```powershell
-.venv\Scripts\python.exe -m unittest discover -s tests -v
-```
-
-Covers the snapshot-first capture contract, 2–3 frame plate-identity lock,
-and quality-gate acceptance across plate geometries.
-
-## Configuration
-
-All settings via environment (see `.env.example`); key ones:
-
-| Variable | Default | Meaning |
+| Variable | Default | Purpose |
 |---|---|---|
-| `DATABASE_URL` | `postgresql://campusgate:…@localhost:5433/campusgate_db` | Primary Postgres DSN |
-| `FALLBACK_SQLITE_URL` | `sqlite:///./campusgate.db` | Fallback when Postgres is unreachable |
-| `POSTGRES_PORT` | `5433` | Host port for the Docker Postgres |
-| `API_HOST` / `API_PORT` | `0.0.0.0` / `8000` | Uvicorn bind |
-| `VISION_WEIGHTS_PATH` | `backend/vision/weights/best.pt` | Detector weights |
-| `DETECTION_CONF_THRESHOLD` | `0.35` | Min YOLO confidence |
-| `PLATE_QUALITY_MIN_SCORE` | `0.40` | Min plate-crop quality for OCR |
+| `DATABASE_URL` | `postgresql://campusgate:…@localhost:5433/campusgate_db` | Primary PostgreSQL DSN |
+| `FALLBACK_SQLITE_URL` | `sqlite:///./campusgate.db` | Local SQLite fallback |
+| `REDIS_URL` | `redis://localhost:6379/0` | Redis cache + Pub/Sub |
+| `ENABLE_IN_PROCESS_ANPR` | `true` (`false` on prod API) | Disable duplicate AI inside API container |
+| `MULTI_RUNNER_MODE` | `shared` | `shared` (`CameraManager`) or `process` (multi-PID) |
+| `WORKER_TARGET_FPS` | `3.0` | Target scan rate per camera |
+| `VISION_WEIGHTS_PATH` | `backend/vision/weights/best.pt` | Primary detector weights (auto-prefers `.onnx`) |
+| `DETECTION_CONF_THRESHOLD` | `0.35` | Min YOLO detection confidence |
+| `PLATE_QUALITY_MIN_SCORE` | `0.40` | Min plate-crop quality score for OCR |
 
-## Repository layout
+---
+
+## Repository Layout
 
 ```text
 ├── backend/
-│   ├── main.py               # FastAPI app, routers, /ws/live-feed, /health
-│   ├── api/                  # cameras, authorized, entries, vision routers
-│   ├── core/                 # config, database (Postgres + SQLite fallback), ws_manager
-│   ├── models/               # camera, authorized, entry, observation tables
-│   ├── schemas/              # Pydantic request/response models
-│   ├── vision/               # YOLO/OCR pipeline, tracker, quality gate, matcher
-│   ├── ingestion/            # RTSP stream worker
-│   ├── reconciliation/       # cross-camera handoff engine
-│   ├── static/               # bundled fallback dashboard
-│   ├── seed_data.py          # cameras, topology, authorized registry
-│   └── run_demo.py           # end-to-end pipeline demo
-├── frontend/src/
-│   ├── components/           # Dashboard, LiveMonitoring, TrackingMap, GuardStation, …
-│   └── services/api.js       # backend API client
-├── ml_training/              # dataset prep, training, eval, export scripts + configs
+│   ├── main.py               # FastAPI app, lifespan, routers, /ws/live-feed
+│   ├── api/                  # auth, cameras, authorized, entries, vision
+│   ├── core/                 # config (+ ONNX resolver), database, cache, ws_manager
+│   ├── models/               # SQLAlchemy models
+│   ├── schemas/              # Pydantic schemas
+│   ├── vision/               # YOLOv11, char_detector, EasyOCR, tracker, quality gate
+│   ├── ingestion/            # camera_manager, multi_runner, grabber, stream_worker
+│   └── reconciliation/       # cross-camera handoff engine & sweeper
+├── frontend/
+│   ├── index.html            # SEO metadata, Open Graph, JSON-LD, PWA links
+│   ├── public/               # icons, logos, manifest.webmanifest, sw.js, robots.txt, sitemap.xml
+│   └── src/
+│       ├── components/       # Dashboard, GuardStation, LiveMonitoring, Events, Analytics, Infrastructure, Developer, Settings, Preloader, InstallPrompt
+│       └── services/api.js   # API & WebSocket client
+├── ml_training/              # dataset prep, training, eval, export scripts
+├── scripts/export_onnx.py    # one-time `.pt` -> `.onnx` exporter
 ├── tests/                    # snapshot/OCR regression tests
-├── Docs/
-│   ├── project_blueprint.md
-│   └── system_performance_report.md
-├── docker-compose.yml        # PostgreSQL 16 service
-├── requirements.txt
-├── test_webcam.py            # live webcam ANPR tester
-└── webcam_snapshots/         # tester output
+├── Docs/                     # blueprint, performance report, system improvements
+├── docker-compose.yml        # local Postgres
+├── docker-compose.prod.yml   # production stack
+└── requirements*.txt         # dev & prod Python deps
 ```
 
 ## License
