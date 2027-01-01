@@ -111,6 +111,7 @@ export default function Header({
 
       {/* Live Operational Clock */}
       <div
+        className="cg-header-clock"
         onClick={onNavigateHome}
         style={{ display: 'flex', alignItems: 'center', minWidth: 0, cursor: onNavigateHome ? 'pointer' : 'default' }}
         title="CampusGate Home"
@@ -174,7 +175,7 @@ export default function Header({
           gap: '6px'
         }}>
           {wsStatus === 'CONNECTED' ? <Wifi size={13} /> : <WifiOff size={13} />}
-          <span style={{ textTransform: 'uppercase', letterSpacing: '0.3px' }}>
+          <span className="cg-header-status-text" style={{ textTransform: 'uppercase', letterSpacing: '0.3px', whiteSpace: 'nowrap' }}>
             {wsStatus === 'CONNECTED' ? 'Live Stream' : 'Offline'}
           </span>
         </div>
@@ -217,7 +218,7 @@ export default function Header({
             }}
           >
             <Avatar user={currentUser} size={28} borderRadius={7} />
-            <div style={{ textAlign: 'left' }}>
+            <div className="cg-header-user-meta" style={{ textAlign: 'left' }}>
               <div style={{ fontSize: '12px', fontWeight: 800, color: 'var(--text-main)', lineHeight: 1.2 }}>
                 {currentUser?.name || 'Campus Member'}
               </div>

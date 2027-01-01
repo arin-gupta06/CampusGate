@@ -109,6 +109,26 @@
   }
 }
 
+@media (max-width: 640px) {
+  .cg-header {
+    padding: 0 12px !important;
+    gap: 8px !important;
+  }
+
+  .cg-header-clock,
+  .cg-header-status-text,
+  .cg-header-user-meta {
+    display: none !important;
+  }
+
+  .cg-toast {
+    left: 16px !important;
+    right: 16px !important;
+    bottom: 16px !important;
+    max-width: none !important;
+  }
+}
+
 /* 2. DARK THEME - Deep Pure Black (#000000) & Stark White */
 [data-theme="dark"] {
   --bg-base: #000000;

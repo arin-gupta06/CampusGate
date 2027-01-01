@@ -659,23 +659,29 @@ export default function App() {
 
       {/* Real-Time Toast Alert */}
       {toastMessage && (
-        <div style={{
-          position: 'fixed',
-          bottom: '24px',
-          right: '24px',
-          backgroundColor: toastMessage.type === 'alert' ? 'var(--color-crimson-bg)' : 'var(--color-emerald-bg)',
-          border: `1px solid ${toastMessage.type === 'alert' ? 'var(--color-crimson-border)' : 'var(--color-emerald-border)'}`,
-          borderRadius: '12px',
-          padding: '12px 18px',
-          boxShadow: 'var(--shadow-elevated)',
-          zIndex: 200,
-          display: 'flex',
-          alignItems: 'center',
-          gap: '10px',
-          color: toastMessage.type === 'alert' ? 'var(--color-crimson)' : 'var(--color-emerald)',
-          fontSize: '13px',
-          fontWeight: 700
-        }}>
+        <div
+          className="cg-toast"
+          style={{
+            position: 'fixed',
+            bottom: '20px',
+            right: '20px',
+            maxWidth: 'min(380px, calc(100vw - 32px))',
+            backgroundColor: toastMessage.type === 'alert' ? 'var(--color-crimson-bg)' : 'var(--color-emerald-bg)',
+            border: `1px solid ${toastMessage.type === 'alert' ? 'var(--color-crimson-border)' : 'var(--color-emerald-border)'}`,
+            borderRadius: '12px',
+            padding: '11px 16px',
+            boxShadow: 'var(--shadow-elevated)',
+            zIndex: 200,
+            display: 'flex',
+            alignItems: 'center',
+            gap: '10px',
+            color: toastMessage.type === 'alert' ? 'var(--color-crimson)' : 'var(--color-emerald)',
+            fontSize: '13px',
+            fontWeight: 600,
+            wordBreak: 'break-word',
+            lineHeight: 1.4
+          }}
+        >
           <span>{toastMessage.msg}</span>
         </div>
       )}
