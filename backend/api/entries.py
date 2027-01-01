@@ -6,7 +6,7 @@ from sqlalchemy import func
 
 from backend.core.database import get_db
 from backend.core.auth import get_current_user, get_optional_current_user
-from backend.models.entry import VehicleEntryEvent, HandoffEvent, now_ist
+from backend.models.entry import VehicleEntryEvent, HandoffEvent
 from backend.models.authorized import AuthorizedVehicle
 from backend.models.camera import Camera, CameraTopology
 from backend.models.observation import PlateReading
@@ -87,12 +87,12 @@ def get_audit_summary(db: Session = Depends(get_db)):
     ).first()
 
     summary_data = {
-        "total_entries": (row.total or 0) if row else 0,
-        "authorized_count": (row.auth_cnt or 0) if row else 0,
-        "unauthorized_count": (row.unauth_cnt or 0) if row else 0,
-        "review_required_count": (row.rev_cnt or 0) if row else 0,
-        "unresolved_count": (row.unres_cnt or 0) if row else 0,
-        "handoff_pending_count": (row.handoff_cnt or 0) if row else 0,
+        "total_entries": row.total or 0,
+        "authorized_count": row.auth_cnt or 0,
+        "unauthorized_count": row.unauth_cnt or 0,
+        "review_required_count": row.rev_cnt or 0,
+        "unresolved_count": row.unres_cnt or 0,
+        "handoff_pending_count": row.handoff_cnt or 0,
     }
 
     # 3. Store in cache with 15-second TTL
@@ -126,25 +126,25 @@ def resolve_review_case(
 
     if payload.registration_number:
         clean_plate = IndianPlateNormalizer.clean_text(payload.registration_number)
-        setattr(entry, "registration_number", clean_plate)
+        entry.registration_number = clean_plate
 
         # Check authorization
         auth = db.query(AuthorizedVehicle).filter(
             AuthorizedVehicle.registration_number == clean_plate,
             AuthorizedVehicle.is_active == True
         ).first()
-        setattr(entry, "authorization_state", "AUTHORIZED" if auth else "NOT_MATCHED")
+        entry.authorization_state = "AUTHORIZED" if auth else "NOT_MATCHED"
 
     operator_info = f"Resolved by {current_user.get('name', 'Operator')} <{current_user.get('email')}>"
-    setattr(entry, "review_status", payload.review_decision)
-    setattr(entry, "review_notes", f"{payload.notes} [{operator_info}]" if payload.notes else operator_info)
-    setattr(entry, "resolution_method", "MANUAL_REVIEW")
+    entry.review_status = payload.review_decision
+    entry.review_notes = f"{payload.notes} [{operator_info}]" if payload.notes else operator_info
+    entry.resolution_method = "MANUAL_REVIEW"
     if payload.review_decision == "APPROVED":
-        setattr(entry, "identity_status", "IDENTIFIED")
+        entry.identity_status = "IDENTIFIED"
     elif payload.review_decision == "REJECTED":
-        setattr(entry, "identity_status", "UNRESOLVED")
+        entry.identity_status = "UNRESOLVED"
 
-    setattr(entry, "updated_at", now_ist())
+    entry.updated_at = datetime.utcnow()
     db.commit()
     db.refresh(entry)
     cache.delete("cache:audit_summary")
@@ -161,7 +161,7 @@ def get_flow_analytics(
     Returns live Campus Flow Analytics computed from database records for the
     requested time range (TODAY, LAST 7 DAYS, MONTHLY).
     """
-    now = now_ist()
+    now = datetime.utcnow()
     norm_range = (time_range or "TODAY").upper()
     if norm_range == "LAST 7 DAYS":
         since = now - timedelta(days=7)
@@ -192,10 +192,12 @@ def get_flow_analytics(
     # Build flow buckets
     buckets: Dict[str, Dict[str, int]] = {}
     if norm_range == "TODAY":
-        for h in range(0, 24):
+        for h in range(6, 22):
             buckets[f"{h:02d}:00"] = {"ingress": 0, "egress": 0}
         for e in entries:
             key = f"{e.first_observed_at.hour:02d}:00"
+            if key not in buckets:
+                buckets[key] = {"ingress": 0, "egress": 0}
             buckets[key]["ingress"] += 1
             if e.entry_confirmed_at and e.entry_confirmed_at != e.first_observed_at:
                 buckets[key]["egress"] += 1
@@ -216,7 +218,7 @@ def get_flow_analytics(
             key = f"Week {wk_idx}"
             buckets[key]["ingress"] += 1
 
-    flow_series: List[Dict[str, Any]] = [
+    flow_series = [
         {
             "bucket": k,
             "ingress": v["ingress"],
@@ -227,12 +229,11 @@ def get_flow_analytics(
     ]
 
     # Peak window
-    peak_bucket = max(flow_series, key=lambda x: int(x["ingress"]), default={"bucket": "--", "ingress": 0})
-    peak_ingress = int(peak_bucket["ingress"])
-    peak_window = str(peak_bucket["bucket"]) if peak_ingress > 0 else "No Traffic"
+    peak_bucket = max(flow_series, key=lambda x: x["ingress"], default={"bucket": "--", "ingress": 0})
+    peak_window = peak_bucket["bucket"] if peak_bucket["ingress"] > 0 else "No Traffic"
     peak_detail = (
-        f"{peak_ingress} vehicles in window"
-        if peak_ingress > 0
+        f"{peak_bucket['ingress']} vehicles in window"
+        if peak_bucket["ingress"] > 0
         else "Waiting for vehicle ingress events"
     )
 
@@ -246,7 +247,7 @@ def get_flow_analytics(
     categories = [
         {
             "name": (vtype or "Other").title(),
-            "value": cnt,
+            "value": int(cnt),
             "color": cat_palette[i % len(cat_palette)],
         }
         for i, (vtype, cnt) in enumerate(cat_rows)
@@ -256,7 +257,7 @@ def get_flow_analytics(
     from backend.models.observation import VehicleObservation
     topologies = db.query(CameraTopology).all()
     matched_handoffs = db.query(HandoffEvent).filter(HandoffEvent.status == "MATCHED").all()
-    corridors: List[Dict[str, Any]] = []
+    corridors = []
     for t in topologies:
         expected = round((t.expected_travel_time_min + t.expected_travel_time_max) / 2.0, 1)
         matching_h = [
@@ -303,7 +304,7 @@ def get_flow_analytics(
     mean_ocr_conf = round(float(avg_conf_val) * 100, 1) if avg_conf_val else 0.0
 
     avg_transit = (
-        round(sum((float(c["actualSec"]) for c in corridors), 0.0) / len(corridors), 1)
+        round(sum(c["actualSec"] for c in corridors) / len(corridors), 1)
         if corridors else 0.0
     )
 
