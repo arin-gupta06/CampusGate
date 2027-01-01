@@ -18,6 +18,7 @@ import GoogleLandingView from './components/GoogleLandingView';
 import UserHomeView from './components/UserHomeView';
 import DeveloperView from './components/DeveloperView';
 import Preloader from './components/Preloader';
+import InstallPrompt from './components/InstallPrompt';
 import {
   getCameras,
   addCamera,
@@ -407,6 +408,7 @@ export default function App() {
     return (
       <>
         <Preloader />
+        <InstallPrompt />
         <GoogleLandingView onLoginSuccess={handleLoginSuccess} />
       </>
     );
@@ -415,6 +417,7 @@ export default function App() {
   return (
     <>
       <Preloader />
+      <InstallPrompt />
       <div style={{
       display: 'flex',
       minHeight: '100vh',
