@@ -17,7 +17,7 @@ import os
 import threading
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional
 
 from backend.core.cache import cache
@@ -181,6 +181,7 @@ class CameraNode:
         self.backoff_seconds = 2.0
         self.line_calibrated_dims = (0, 0)
         self.recent_plates: List[Dict[str, Any]] = []
+        self._logged_plate_times: Dict[str, float] = {}
 
     def ensure_grabber(self) -> bool:
         """Opens or reconnects the camera grabber with exponential backoff."""
@@ -506,6 +507,76 @@ class CameraManager:
                             "identity_status": entry.identity_status,
                             "first_seen_at": now.isoformat(),
                         })
+
+            # Fallback: ensure high-confidence plausible plate reads also log to
+            # Security & Alerts + Analytics even if the vehicle didn't cross y=50%.
+            # Deduplicated per (camera_id, plate) with a 60s cooldown.
+            now_ts = time.time()
+            # Prune stale cooldown keys
+            if len(node._logged_plate_times) > 200:
+                node._logged_plate_times = {
+                    k: v for k, v in node._logged_plate_times.items() if now_ts - v < 120.0
+                }
+
+            for p in (results.get("plates") or []):
+                plate = (p.get("resolved") or p.get("plate") or p.get("raw_ocr") or "").strip().upper()
+                plate_conf = float(p.get("ocr_conf") or p.get("conf") or 0.0)
+                is_valid = bool(p.get("is_valid_format", False))
+                if not _is_plausible_plate(plate, plate_conf, is_valid):
+                    continue
+                last_logged = node._logged_plate_times.get(plate, 0.0)
+                if now_ts - last_logged < 60.0:
+                    continue
+
+                # Avoid double-logging if an ENTRY_CROSSED event already recorded this plate just now
+                recent_dup = (
+                    db.query(VehicleEntryEvent)
+                    .filter(
+                        VehicleEntryEvent.primary_camera_id == node.camera_id,
+                        VehicleEntryEvent.registration_number == plate,
+                        VehicleEntryEvent.first_observed_at >= (now - timedelta(seconds=60)),
+                    )
+                    .first()
+                )
+                if recent_dup:
+                    node._logged_plate_times[plate] = now_ts
+                    continue
+
+                auth_rec = db.query(AuthorizedVehicle).filter(
+                    AuthorizedVehicle.registration_number == plate,
+                    AuthorizedVehicle.is_active == True,
+                ).first()
+                authorization_state = "AUTHORIZED" if auth_rec else "NOT_MATCHED"
+                identity_status = "IDENTIFIED" if is_valid else "REVIEW_REQUIRED"
+
+                entry = VehicleEntryEvent(
+                    registration_number=plate,
+                    first_observed_at=now,
+                    entry_confirmed_at=now,
+                    identity_status=identity_status,
+                    authorization_state=authorization_state,
+                    resolution_method="DIRECT_ENTRY_OCR",
+                    primary_camera_id=node.camera_id,
+                )
+                db.add(entry)
+                db.commit()
+                db.refresh(entry)
+                node._logged_plate_times[plate] = now_ts
+                cache.delete("cache:audit_summary")
+
+                if self.event_callback:
+                    self.event_callback({
+                        "type": "ENTRY_EVENT",
+                        "id": entry.id,
+                        "entry_id": entry.id,
+                        "camera_id": node.camera_id,
+                        "camera_name": camera.name,
+                        "plate_number": entry.registration_number,
+                        "confidence": round(plate_conf, 2),
+                        "entry_status": entry.authorization_state,
+                        "identity_status": entry.identity_status,
+                        "first_seen_at": now.isoformat(),
+                    })
         except Exception as exc:
             logger.error(f"[CameraManager] Persist error for [{node.camera_id}]: {exc}", exc_info=True)
             db.rollback()
